@@ -34,7 +34,7 @@ services:
   grafana:
     image: docker.io/grafana/grafana:latest
     environment:
-      GOMEMLIMIT: 100MiB
+      GOMEMLIMIT: 200MiB
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: poc
       GF_AUTH_ANONYMOUS_ENABLED: "true"
@@ -56,8 +56,8 @@ services:
       - "127.0.0.1:3000:3000"
     depends_on:
       - prometheus
-    mem_limit: 128m
-    memswap_limit: 128m
+    mem_limit: 256m
+    memswap_limit: 256m
     restart: unless-stopped
 
   nats-exporter:

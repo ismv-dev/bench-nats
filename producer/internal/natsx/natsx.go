@@ -4,6 +4,7 @@ package natsx
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -41,6 +42,7 @@ var (
 	_ runner.Publisher       = (*Adapter)(nil)
 	_ api.QueueReader        = (*Adapter)(nil)
 	_ api.ConsumerConfigurer = (*Adapter)(nil)
+	_ api.QueueInspector     = (*Adapter)(nil)
 )
 
 // Connect conecta con NATS reintentando con espera creciente hasta 60 s.
@@ -184,7 +186,16 @@ func (a *Adapter) Queue(ctx context.Context) (api.QueueInfo, error) {
 		return q, err
 	}
 	q.StreamMsgs = si.State.Msgs
+	q.StreamBytes = si.State.Bytes
+	q.StreamMaxBytes = si.Config.MaxBytes
 	q.LastSeq = si.State.LastSeq
+
+	if dlq, derr := a.js.Stream(ctx, DLQStream); derr == nil {
+		if dsi, dierr := dlq.Info(ctx); dierr == nil {
+			q.DLQMsgs = dsi.State.Msgs
+			q.DLQBytes = dsi.State.Bytes
+		}
+	}
 
 	c, err := s.Consumer(ctx, ConsumerName)
 	if errors.Is(err, jetstream.ErrConsumerNotFound) {
@@ -201,12 +212,122 @@ func (a *Adapter) Queue(ctx context.Context) (api.QueueInfo, error) {
 		return q, err
 	}
 	q.ConsumerExiste = true
+	q.AckFloorSeq = ci.AckFloor.Stream
+	q.DeliveredSeq = ci.Delivered.Stream
 	q.NumPending = ci.NumPending
 	q.NumAckPending = ci.NumAckPending
 	q.NumRedelivered = ci.NumRedelivered
 	q.AckWaitS = int(ci.Config.AckWait / time.Second)
 	q.MaxDeliver = ci.Config.MaxDeliver
 	return q, nil
+}
+
+type eventMeta struct {
+	EventID  string `json:"event_id"`
+	PruebaID string `json:"prueba_id"`
+	Tipo     string `json:"tipo"`
+	Cliente  string `json:"cliente"`
+}
+
+// RecentEvents devuelve hasta limit mensajes más recientes del stream EVENTS
+// (en orden descendente por seq) junto con su cabecera Nats-Msg-Id, subject,
+// timestamp y estado de ack en pg-writer.
+func (a *Adapter) RecentEvents(ctx context.Context, limit int) ([]api.QueueEvent, error) {
+	s, err := a.js.Stream(ctx, StreamName)
+	if err != nil {
+		return nil, err
+	}
+	si, err := s.Info(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if si.State.Msgs == 0 || si.State.LastSeq == 0 {
+		return []api.QueueEvent{}, nil
+	}
+
+	var consumerExiste bool
+	var ackFloor, delivered uint64
+	var numAckPending int
+	if c, cerr := s.Consumer(ctx, ConsumerName); cerr == nil {
+		if ci, cierr := c.Info(ctx); cierr == nil {
+			consumerExiste = true
+			ackFloor = ci.AckFloor.Stream
+			delivered = ci.Delivered.Stream
+			numAckPending = ci.NumAckPending
+		}
+	}
+
+	out := make([]api.QueueEvent, 0, limit)
+	first := si.State.FirstSeq
+	if first == 0 {
+		first = 1
+	}
+	maxChecks := limit * 3
+	for seq, checked := si.State.LastSeq, 0; seq >= first && len(out) < limit && checked < maxChecks; seq, checked = seq-1, checked+1 {
+		raw, gerr := s.GetMsg(ctx, seq)
+		if errors.Is(gerr, jetstream.ErrMsgNotFound) {
+			if seq == 0 {
+				break
+			}
+			continue
+		}
+		if gerr != nil {
+			return nil, gerr
+		}
+		var meta eventMeta
+		_ = json.Unmarshal(raw.Data, &meta)
+		msgID := ""
+		var headers map[string]string
+		if len(raw.Header) > 0 {
+			msgID = raw.Header.Get(nats.MsgIdHdr)
+			headers = make(map[string]string, len(raw.Header))
+			for k := range raw.Header {
+				headers[k] = raw.Header.Get(k)
+			}
+		}
+		payload := string(raw.Data)
+		if len(raw.Data) > 8192 {
+			payload = string(raw.Data[:8192]) + "…"
+		}
+		ack := "pendiente"
+		if consumerExiste {
+			switch {
+			case seq <= ackFloor:
+				ack = "ack"
+			case seq <= delivered && numAckPending > 0:
+				ack = "sin_ack"
+			default:
+				ack = "pendiente"
+			}
+		}
+		out = append(out, api.QueueEvent{
+			Seq:      raw.Sequence,
+			MsgID:    msgID,
+			EventID:  meta.EventID,
+			PruebaID: meta.PruebaID,
+			Subject:  raw.Subject,
+			Tipo:     meta.Tipo,
+			Cliente:  meta.Cliente,
+			Bytes:    len(raw.Data),
+			Time:     raw.Time.UTC().Format(time.RFC3339Nano),
+			Ack:      ack,
+			Headers:  headers,
+			Payload:  payload,
+		})
+		if seq == 0 {
+			break
+		}
+	}
+	return out, nil
+}
+
+// PurgeStream vacía todos los mensajes almacenados en el stream EVENTS.
+func (a *Adapter) PurgeStream(ctx context.Context) error {
+	s, err := a.js.Stream(ctx, StreamName)
+	if err != nil {
+		return err
+	}
+	return s.Purge(ctx)
 }
 
 // Healthy devuelve un error si la conexión con NATS no está activa.

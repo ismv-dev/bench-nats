@@ -127,12 +127,14 @@ def build_app(writer: PgDb, reader: PgDb, verifier: PgDb, metrics: Metrics, faul
         try:
             filas = await reader.recent(10)
             total = await reader.count()
+            tamano = await reader.storage_sizes()
             ok = True
         except Exception as e:  # noqa: BLE001
             log.warning("no se pudo leer PostgreSQL: %s", e)
-            filas, total, ok = [], None, False
-        return web.json_response({"filas": filas, "total_filas": total, "pausado": controls.paused,
-                                  "velocidad": controls.rate, "conectado_pg": ok})
+            filas, total, tamano, ok = [], None, None, False
+        return web.json_response({"filas": filas, "total_filas": total, "tamano_bd": tamano,
+                                  "pausado": controls.paused, "velocidad": controls.rate,
+                                  "conectado_pg": ok})
 
     async def consumo(request):
         code, body = apply_consumo(controls, await read_json(request))
@@ -175,6 +177,42 @@ def build_app(writer: PgDb, reader: PgDb, verifier: PgDb, metrics: Metrics, faul
             log.info("fallas: %s", body)
         return web.json_response(body, status=code)
 
+    async def borrar_bd(_request):
+        try:
+            res = await verifier.clear_tables()
+            log.warning("base de datos borrada: %s", res)
+            return web.json_response(res)
+        except Exception as e:  # noqa: BLE001
+            log.warning("no se pudo borrar la base de datos: %s", e)
+            return web.json_response({"error": f"no se pudo borrar PostgreSQL: {e}"}, status=503)
+
+    async def trazabilidad(request):
+        body = await read_json(request)
+        if not isinstance(body, dict):
+            return web.json_response({"error": "se esperaba un objeto JSON con 'seqs' y 'event_ids'"}, status=400)
+        raw_seqs = body.get("seqs", [])
+        raw_ids = body.get("event_ids", [])
+        if not isinstance(raw_seqs, list) or not isinstance(raw_ids, list):
+            return web.json_response({"error": "seqs y event_ids deben ser listas"}, status=400)
+        seqs: list[int] = []
+        for s in raw_seqs[:50]:
+            if isinstance(s, int) and not isinstance(s, bool) and s > 0:
+                seqs.append(s)
+        event_ids: list[str] = []
+        for eid in raw_ids[:50]:
+            if isinstance(eid, str) and eid:
+                try:
+                    event_ids.append(str(uuid.UUID(eid)))
+                except ValueError:
+                    pass
+        if not seqs and not event_ids:
+            return web.json_response({"en_pg": [], "rechazados": []})
+        try:
+            return web.json_response(await verifier.trace(seqs, event_ids))
+        except Exception as e:  # noqa: BLE001
+            log.warning("trazabilidad falló: %s", e)
+            return web.json_response({"error": f"no se pudo leer PostgreSQL: {e}"}, status=503)
+
     async def prometheus(_request):
         text = render_prometheus(metrics, controls, writer.connected,
                                  latido_hace_s=state.latido_hace_s())
@@ -188,13 +226,15 @@ def build_app(writer: PgDb, reader: PgDb, verifier: PgDb, metrics: Metrics, faul
         body = {"nats": state.nats_ok(), "pg": writer.connected, "bucle": state.bucle_ok()}
         return web.json_response(body, status=200 if body["nats"] and body["bucle"] else 503)
 
-    app = web.Application(client_max_size=4096)
+    app = web.Application(client_max_size=16384)
     app.router.add_get("/api/consumidor", consumidor)
     app.router.add_post("/api/consumo", consumo)
     app.router.add_get("/api/metricas", metricas)
     app.router.add_post("/api/fallas", fallas)
     app.router.add_get("/api/verificacion/{prueba_id}", verificacion)
     app.router.add_get("/api/rechazados", rechazados)
+    app.router.add_post("/api/bd/borrar", borrar_bd)
+    app.router.add_post("/api/trazabilidad", trazabilidad)
     app.router.add_get("/metrics", prometheus)
     app.router.add_get("/healthz", healthz)
     return app

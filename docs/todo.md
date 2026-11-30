@@ -1,0 +1,11 @@
+- agregar significado de barras horizontales en gráficos
+- entregar detalle con icono ? para la latencia E2E p50 / p95 / p99 (medida en PostgreSQL)
+- historial de pruebas con snapshots para revisar gráficos y métricas de las pruebas previas
+- Opción de borrar base de datos
+- Cuánto pesa la cola y las tablas
+- eventos publicados en la cola (seq, msg-id, subject, time, ack)
+- trazabilidad de los 10 últimos mensajes en la cola y en la base de datos
+- Publicación y consumidor separados (se activan por separado, el usuario activa el productor y luego manualmente el consumidor, se puede cambiar con un switch para que se activen al mismo tiempo)
+- Agregar componentes (contenedor, tipo, qué hace, límite ram)
+- Agregar visualización de los componentes (contenedores) con opciones (borrar base de datos, cortar conexión con bd, iniciar productor, detener consumidor, etc)
+- ahora las configuraciones de la derecha deben aparecer arriba, distribuidas

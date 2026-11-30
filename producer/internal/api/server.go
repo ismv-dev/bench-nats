@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"time"
 
 	"nats-poc/producer/internal/runner"
@@ -18,7 +19,13 @@ import (
 // productor para que siga visible aunque el consumidor esté caído.
 type QueueInfo struct {
 	StreamMsgs     uint64 `json:"stream_msgs"`
+	StreamBytes    uint64 `json:"stream_bytes"`
+	StreamMaxBytes int64  `json:"stream_max_bytes"`
+	DLQMsgs        uint64 `json:"dlq_msgs"`
+	DLQBytes       uint64 `json:"dlq_bytes"`
 	LastSeq        uint64 `json:"last_seq"`
+	AckFloorSeq    uint64 `json:"ack_floor_seq"`
+	DeliveredSeq   uint64 `json:"delivered_seq"`
 	NumPending     uint64 `json:"num_pending"`
 	Confirmados    uint64 `json:"confirmados"`
 	NumAckPending  int    `json:"num_ack_pending"`
@@ -27,6 +34,30 @@ type QueueInfo struct {
 	AckWaitS       int    `json:"ack_wait_s"`  // configuración actual del durable
 	MaxDeliver     int    `json:"max_deliver"` // -1 = sin límite
 	TsNs           int64  `json:"ts_ns"`
+}
+
+// QueueEvent resume un mensaje almacenado en el stream EVENTS junto con su
+// estado estimado de confirmación (ack / sin_ack / pendiente) en pg-writer.
+type QueueEvent struct {
+	Seq      uint64            `json:"seq"`
+	MsgID    string            `json:"msg_id"`
+	EventID  string            `json:"event_id,omitempty"`
+	PruebaID string            `json:"prueba_id,omitempty"`
+	Subject  string            `json:"subject"`
+	Tipo     string            `json:"tipo,omitempty"`
+	Cliente  string            `json:"cliente,omitempty"`
+	Bytes    int               `json:"bytes"`
+	Time     string            `json:"time"`
+	Ack      string            `json:"ack"`
+	Headers  map[string]string `json:"headers,omitempty"`
+	Payload  string            `json:"payload,omitempty"`
+}
+
+// QueueInspector es opcional: permite leer los últimos eventos del stream
+// EVENTS y purgar el stream.
+type QueueInspector interface {
+	RecentEvents(ctx context.Context, limit int) ([]QueueEvent, error)
+	PurgeStream(ctx context.Context) error
 }
 
 // QueueReader lee el estado de la cola (en producción, desde JetStream).
@@ -237,6 +268,49 @@ func NewHandlerWith(m *runner.Manager, q QueueReader, nc NatsController) http.Ha
 			return
 		}
 		writeJSON(w, http.StatusOK, withConfirmados(info))
+	})
+
+	mux.HandleFunc("GET /api/cola/eventos", func(w http.ResponseWriter, r *http.Request) {
+		qi, ok := q.(QueueInspector)
+		if !ok {
+			writeError(w, http.StatusNotImplemented, "inspección de eventos de la cola no disponible")
+			return
+		}
+		limit := 10
+		if raw := r.URL.Query().Get("limit"); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil || n < 1 || n > 50 {
+				writeError(w, http.StatusBadRequest, "limit debe ser un entero entre 1 y 50")
+				return
+			}
+			limit = n
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer cancel()
+		evs, err := qi.RecentEvents(ctx, limit)
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, "no se pudieron leer eventos de la cola: "+err.Error())
+			return
+		}
+		if evs == nil {
+			evs = []QueueEvent{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"eventos": evs})
+	})
+
+	mux.HandleFunc("POST /api/cola/purgar", func(w http.ResponseWriter, r *http.Request) {
+		qi, ok := q.(QueueInspector)
+		if !ok {
+			writeError(w, http.StatusNotImplemented, "purga de cola no disponible")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		if err := qi.PurgeStream(ctx); err != nil {
+			writeError(w, http.StatusServiceUnavailable, "no se pudo purgar el stream: "+err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	})
 
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {

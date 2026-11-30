@@ -45,6 +45,12 @@ http {
             proxy_pass $up;
         }
 
+        # Base de datos (limpiar) y trazabilidad de últimos mensajes.
+        location ~ ^/api/(bd|trazabilidad)(/|$) {
+            set $up http://consumer:8090;
+            proxy_pass $up;
+        }
+
         # Verificación de una prueba en PostgreSQL (consulta más larga).
         location ~ "^/api/verificacion/[0-9a-fA-F-]{36}$" {
             set $up http://consumer:8090;

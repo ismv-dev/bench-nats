@@ -325,3 +325,54 @@ func TestHealthzReportsNATSDown(t *testing.T) {
 		t.Fatalf("sano: código = %d", rec.Code)
 	}
 }
+
+type colaInspector struct {
+	colaDoble
+	evs    []QueueEvent
+	purged bool
+	err    error
+}
+
+func (c *colaInspector) RecentEvents(ctx context.Context, limit int) ([]QueueEvent, error) {
+	if c.err != nil {
+		return nil, c.err
+	}
+	if limit < len(c.evs) {
+		return c.evs[:limit], nil
+	}
+	return c.evs, nil
+}
+
+func (c *colaInspector) PurgeStream(ctx context.Context) error {
+	if c.err != nil {
+		return c.err
+	}
+	c.purged = true
+	return nil
+}
+
+func TestColaEventosAndPurgar(t *testing.T) {
+	ci := &colaInspector{evs: []QueueEvent{
+		{Seq: 2, MsgID: "m2", Subject: "poc.events.order.paid", Time: "2026-01-01T00:00:02Z", Ack: "pendiente"},
+		{Seq: 1, MsgID: "m1", Subject: "poc.events.user.signup", Time: "2026-01-01T00:00:01Z", Ack: "ack"},
+	}}
+	h := NewHandler(runner.NewManager(&pubDoble{}), ci)
+	rec := do(t, h, "GET", "/api/cola/eventos?limit=1", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("eventos: %d %s", rec.Code, rec.Body)
+	}
+	got := decode[struct{ Eventos []QueueEvent `json:"eventos"` }](t, rec)
+	if len(got.Eventos) != 1 || got.Eventos[0].Seq != 2 || got.Eventos[0].Ack != "pendiente" {
+		t.Fatalf("eventos = %+v", got.Eventos)
+	}
+	if rec := do(t, h, "GET", "/api/cola/eventos?limit=99", ""); rec.Code != http.StatusBadRequest {
+		t.Fatalf("limit=99: %d", rec.Code)
+	}
+	if rec := do(t, h, "POST", "/api/cola/purgar", ""); rec.Code != http.StatusOK || !ci.purged {
+		t.Fatalf("purgar: %d purged=%v", rec.Code, ci.purged)
+	}
+	hPlain := NewHandler(runner.NewManager(&pubDoble{}), colaDoble{})
+	if rec := do(t, hPlain, "GET", "/api/cola/eventos", ""); rec.Code != http.StatusNotImplemented {
+		t.Fatalf("sin inspector: %d", rec.Code)
+	}
+}

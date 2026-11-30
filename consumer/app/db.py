@@ -73,8 +73,10 @@ REJECT_SQL = (
     "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (stream_seq, origen) DO NOTHING"
 )
 RECENT_SQL = (
-    "SELECT stream_seq, tipo, cliente, monto, bytes, datos IS NOT NULL, insertado_en FROM events "
-    "ORDER BY insertado_en DESC, stream_seq DESC LIMIT %s"
+    "SELECT event_id::text, stream_seq, tipo, cliente, monto, enviado_ns, prueba_id::text, datos, "
+    "CASE WHEN length(relleno) > 200 THEN left(relleno, 200) || '… (' || length(relleno) || ' chars)' ELSE relleno END, "
+    "bytes, datos IS NOT NULL, insertado_en "
+    "FROM events ORDER BY insertado_en DESC, stream_seq DESC LIMIT %s"
 )
 # Latencia extremo a extremo de una prueba, calculada en la base: desde que el
 # productor creó el evento (enviado_ns) hasta que se insertó la fila.
@@ -93,6 +95,28 @@ REJ_RECENT_SQL = (
     "SELECT stream_seq, origen, motivo, entregas, prueba_id, payload, rechazado_en "
     "FROM events_rechazados ORDER BY id DESC LIMIT %s"
 )
+STORAGE_SQL = """
+SELECT pg_total_relation_size('public.events'),
+       pg_relation_size('public.events'),
+       pg_indexes_size('public.events'),
+       pg_total_relation_size('public.events_rechazados'),
+       pg_relation_size('public.events_rechazados'),
+       pg_indexes_size('public.events_rechazados'),
+       pg_database_size(current_database())
+"""
+TRACE_EVENTS_SQL = """
+SELECT event_id::text, stream_seq, tipo, cliente, monto, enviado_ns, prueba_id::text, datos,
+       CASE WHEN length(relleno) > 200 THEN left(relleno, 200) || '… (' || length(relleno) || ' chars)' ELSE relleno END,
+       bytes, insertado_en,
+       extract(epoch FROM insertado_en) * 1000 - enviado_ns / 1e6 AS lat_ms
+FROM events
+WHERE stream_seq = ANY(%s) OR event_id = ANY(%s::uuid[])
+"""
+TRACE_REJ_SQL = """
+SELECT stream_seq, origen, motivo, entregas, prueba_id::text, payload, rechazado_en
+FROM events_rechazados
+WHERE stream_seq = ANY(%s)
+"""
 
 
 def _row(ev: Event, stream_seq: int) -> tuple:
@@ -282,11 +306,13 @@ class PgDb:
                 rows = await cur.fetchall()
             await conn.rollback()  # termina la transacción de solo lectura
             return [
-                {"stream_seq": seq, "tipo": tipo, "cliente": cliente,
+                {"event_id": eid, "stream_seq": seq, "tipo": tipo, "cliente": cliente,
                  "monto": float(monto) if monto is not None else None,
+                 "enviado_ns": enviado_ns, "prueba_id": prueba_id,
+                 "datos": datos, "relleno": relleno,
                  "bytes": nbytes, "con_datos": con_datos,
                  "insertado_en": insertado.isoformat()}
-                for seq, tipo, cliente, monto, nbytes, con_datos, insertado in rows
+                for eid, seq, tipo, cliente, monto, enviado_ns, prueba_id, datos, relleno, nbytes, con_datos, insertado in rows
             ]
 
         return await self._run(op, "recent")
@@ -301,6 +327,72 @@ class PgDb:
             return int(n)
 
         return await self._run(op, "count")
+
+    async def storage_sizes(self) -> dict:
+        """Tamaño en bytes de las tablas (datos + índices) y la base de datos."""
+        async def op() -> dict:
+            conn = await self._get()
+            async with conn.cursor() as cur:
+                await cur.execute(STORAGE_SQL)
+                ev_tot, ev_tbl, ev_idx, rej_tot, rej_tbl, rej_idx, db_tot = await cur.fetchone()
+            await conn.rollback()
+            return {
+                "events_total": int(ev_tot or 0),
+                "events_table": int(ev_tbl or 0),
+                "events_indexes": int(ev_idx or 0),
+                "rechazados_total": int(rej_tot or 0),
+                "rechazados_table": int(rej_tbl or 0),
+                "rechazados_indexes": int(rej_idx or 0),
+                "db_total": int(db_tot or 0),
+            }
+
+        return await self._run(op, "storage_sizes")
+
+    async def clear_tables(self) -> dict:
+        """Vacía events y events_rechazados conservando esquema e índices."""
+        async def op() -> dict:
+            conn = await self._get()
+            async with conn.cursor() as cur:
+                await cur.execute("SET LOCAL lock_timeout = '5s'")
+                await cur.execute("SELECT count(*) FROM events")
+                (ev_n,) = await cur.fetchone()
+                await cur.execute("SELECT count(*) FROM events_rechazados")
+                (rej_n,) = await cur.fetchone()
+                await cur.execute("TRUNCATE TABLE events, events_rechazados RESTART IDENTITY")
+            await conn.commit()
+            return {"ok": True, "events_borrados": int(ev_n), "rechazados_borrados": int(rej_n)}
+
+        return await self._run(op, "clear_tables", timeout=10.0)
+
+    async def trace(self, seqs: list[int], event_ids: list[str]) -> dict:
+        """Busca mensajes por stream_seq o event_id en events y events_rechazados."""
+        async def op() -> dict:
+            conn = await self._get()
+            async with conn.cursor() as cur:
+                await cur.execute(TRACE_EVENTS_SQL, (seqs, event_ids))
+                ev_rows = await cur.fetchall()
+                await cur.execute(TRACE_REJ_SQL, (seqs,))
+                rej_rows = await cur.fetchall()
+            await conn.rollback()
+            return {
+                "en_pg": [
+                    {"event_id": eid, "stream_seq": seq, "tipo": tipo, "cliente": cliente,
+                     "monto": float(monto) if monto is not None else None,
+                     "enviado_ns": enviado_ns, "prueba_id": prueba_id,
+                     "datos": datos, "relleno": relleno,
+                     "bytes": nbytes, "insertado_en": at.isoformat(),
+                     "lat_ms": float(lat) if lat is not None else None}
+                    for eid, seq, tipo, cliente, monto, enviado_ns, prueba_id, datos, relleno, nbytes, at, lat in ev_rows
+                ],
+                "rechazados": [
+                    {"stream_seq": seq, "origen": origen, "motivo": motivo,
+                     "entregas": entregas, "prueba_id": pid, "payload": _preview(payload),
+                     "rechazado_en": at.isoformat()}
+                    for seq, origen, motivo, entregas, pid, payload, at in rej_rows
+                ],
+            }
+
+        return await self._run(op, "trace", timeout=5.0)
 
     async def ping(self) -> bool:
         """SELECT 1: abre la conexión si hace falta. True si PostgreSQL responde."""

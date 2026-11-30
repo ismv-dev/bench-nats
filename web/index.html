@@ -10,8 +10,7 @@
 <body>
   <header class="top">
     <div class="brand">
-      <h1>PoC NATS JetStream</h1>
-      <p class="sub">Go &rarr; JetStream <code>EVENTS</code> &rarr; Python <code>pg-writer</code> &rarr; PostgreSQL</p>
+      <h1>Prueba de Concepto de NATS JetStream</h1>
     </div>
     <div class="status">
       <span class="pill" id="st-productor" title="API del productor y lectura de la cola">productor</span>
@@ -23,8 +22,48 @@
   </header>
 
   <div class="layout">
-    <!-- Controles -->
-    <aside class="controls" aria-label="Controles">
+    <!-- Introducción: NATS, JetStream y microservicios -->
+    <details class="panel intro-panel" open aria-label="Introducción a NATS y JetStream">
+      <summary class="intro-summary">
+        <div class="intro-head">
+          <h2>¿Qué es NATS y JetStream? <small>y por qué encaja en la mayoría de arquitecturas de microservicios</small></h2>
+        </div>
+      </summary>
+      <div class="intro-grid">
+        <article class="intro-card">
+          <h3><span class="intro-tag">1</span> ¿Qué es NATS?</h3>
+          <p>Es un sistema de mensajería distribuido, ultraligero y de baja latencia escrito en Go (un único binario sin JVM ni dependencias externas).</p>
+          <ul>
+            <li><strong>Enrutamiento por <em>subjects</em>:</strong> los servicios publican y se suscriben a temas jerárquicos (p. ej. <code>poc.events.order.paid</code>) sin acoplarse a IPs ni puertos.</li>
+            <li><strong>Patrones nativos:</strong> soporta <em>Pub/Sub</em>, <em>Request/Reply</em> (RPC síncrono) y <em>Queue Groups</em> (balanceo de carga automático).</li>
+            <li><strong>Huella mínima:</strong> arranca en milisegundos y opera con decenas de MiB de RAM.</li>
+          </ul>
+        </article>
+
+        <article class="intro-card">
+          <h3><span class="intro-tag">2</span> ¿Qué es JetStream?</h3>
+          <p>Es el motor de <strong>persistencia y streaming</strong> integrado directamente dentro del mismo servidor NATS (sin desplegar brokers adicionales).</p>
+          <ul>
+            <li><strong>Durabilidad y <em>replay</em>:</strong> persiste eventos en disco o memoria en <em>streams</em> (como <code>EVENTS</code>) y permite reprocesar mensajes históricos.</li>
+            <li><strong>Entrega confiable:</strong> garantiza <em>at-least-once</em> con confirmación explícita (<code>ack</code>/<code>nak</code>), deduplicación por <code>Nats-Msg-Id</code>, reintentos (<code>ack_wait</code>, <code>max_deliver</code>) y avisos para DLQ.</li>
+            <li><strong>Control de flujo (<em>pull</em>):</strong> cada consumidor pide lotes a su propio ritmo, absorbiendo picos sin saturar la base de datos.</li>
+          </ul>
+        </article>
+
+        <article class="intro-card">
+          <h3><span class="intro-tag">3</span> ¿Por qué se adapta a casi cualquier arquitectura de microservicios?</h3>
+          <p>Unifica en una sola infraestructura liviana los mecanismos de comunicación más comunes entre servicios distribuidos.</p>
+          <ul>
+            <li><strong>Una pieza, múltiples roles:</strong> cubre retención de eventos, consumidores durables, colas de trabajo, comunicación síncrona (<em>request/reply</em>) e incluso KV/Object Store sin operar múltiples plataformas.</li>
+            <li><strong>Resiliencia y desacoplamiento:</strong> si un consumidor, la red o PostgreSQL caen, los mensajes permanecen seguros en disco y se procesan al recuperarse sin pérdidas.</li>
+            <li><strong>Escala de borde a nube:</strong> funciona igual en un contenedor de 64 MiB que en clústeres multi-región (Raft, <em>leaf nodes</em>), con SDKs oficiales en Go, Python, Node, Java, .NET y Rust.</li>
+          </ul>
+        </article>
+      </div>
+    </details>
+
+    <!-- Configuraciones arriba, distribuidas -->
+    <section class="controls-top" aria-label="Configuración y controles">
       <section class="panel">
         <div class="panel-head">
           <div class="title-help">
@@ -40,9 +79,19 @@
       <section class="panel">
         <div class="panel-head">
           <div class="title-help">
-            <h2>Lanzar prueba</h2>
-            <span class="help" tabindex="0" aria-label="Ayuda sobre Lanzar prueba" data-tip="Tasa 0 = sin pausa. Máx. 1 000 000 eventos y 10 000 ev/s.">?</span>
+            <h2>Productor</h2>
+            <span class="help" tabindex="0" aria-label="Ayuda sobre Productor" data-tip="Tasa 0 = sin pausa. Máx. 1 000 000 eventos y 10 000 ev/s. Inicia o detiene el productor desde su tarjeta en Componentes.">?</span>
           </div>
+        </div>
+        <div class="exec-mode">
+          <label class="switch-row" for="p-simultaneo">
+            <span class="switch">
+              <input type="checkbox" id="p-simultaneo">
+              <span class="slider"></span>
+            </span>
+            <span class="switch-text">Activar productor y consumidor al mismo tiempo</span>
+          </label>
+          <p class="hint" id="modo-exec-hint">Al habilitar, el consumidor se activa automáticamente con el productor</p>
         </div>
         <form id="f-prueba" class="form">
           <div class="row2">
@@ -69,7 +118,7 @@
               <label>Tamaño del evento (0 = mínimo)
                 <span style="display:flex;gap:.4em">
                   <input type="number" id="p-tamano" min="0" max="16384" step="1" value="0" required style="flex:1;min-width:0">
-                  <select id="p-tamano-unidad" aria-label="Unidad del tamaño" style="width: 4vw">
+                  <select id="p-tamano-unidad" aria-label="Unidad del tamaño" style="width: 70px">
                     <option value="1">B</option>
                     <option value="1024">KiB</option>
                     <option value="1048576">MiB</option>
@@ -77,25 +126,20 @@
                 </span>
               </label>
               <label>Datos propios (objeto JSON, opcional)
-                <textarea id="p-datos" rows="4" spellcheck="false" placeholder='{"origen": "erp", "pais": "CL"}'></textarea>
+                <textarea id="p-datos" rows="3" spellcheck="false" placeholder='{"origen": "erp", "pais": "CL"}'></textarea>
               </label>
               <p class="hint" id="p-capacidad"></p>
             </div>
           </details>
-          <div class="buttons">
-            <button type="submit" id="b-lanzar">Lanzar</button>
-            <button type="button" id="b-detener" class="secondary">Detener</button>
-          </div>
         </form>
-        <div class="progress" aria-label="progreso de la prueba"><div id="p-barra"></div></div>
         <p class="msg" id="p-msg" role="status"></p>
       </section>
 
       <section class="panel">
         <div class="panel-head">
           <div class="title-help">
-            <h2>Consumo</h2>
-            <span class="help" tabindex="0" aria-label="Ayuda sobre Consumo" data-tip="Velocidad 0 = sin límite. Lote = mensajes por fetch (1-100).">?</span>
+            <h2>Consumo <small>Consumidor</small></h2>
+            <span class="help" tabindex="0" aria-label="Ayuda sobre Consumo" data-tip="Velocidad 0 = sin límite. Lote = mensajes por fetch (1-100). Para iniciar o detener el consumidor usa su tarjeta en Componentes.">?</span>
           </div>
           <span class="badge" id="c-estado">–</span>
         </div>
@@ -107,7 +151,6 @@
           <label class="check" title="Sin límite de velocidad: un COMMIT para todo el lote y luego un ack por mensaje. Desmarcado: un COMMIT por mensaje."><input type="checkbox" id="c-commit" checked> un COMMIT por lote</label>
           <div class="buttons">
             <button type="submit" class="secondary">Aplicar</button>
-            <button type="button" id="b-pausa">Pausar consumo</button>
           </div>
         </form>
         <form id="f-durable" class="form sub-form">
@@ -129,11 +172,11 @@
 
       <section class="panel">
         <div class="panel-head">
-          <h2>Fallas</h2>
+          <h2>Fallas y operación</h2>
           <span class="badge" id="x-activa">ninguna</span>
         </div>
         <form id="f-fallas" class="form">
-          <label><span class="title-help">Modo <span class="help" id="x-hint" tabindex="0" aria-label="Ayuda sobre el modo de falla" data-tip="" hidden>?</span></span>
+          <label><span class="title-help">Modo <span class="help right" id="x-hint" tabindex="0" aria-label="Ayuda sobre el modo de falla" data-tip="" hidden>?</span></span>
             <select id="x-modo">
               <option value="sin_ack">sin_ack: guarda y no confirma</option>
               <option value="crash">crash: muere entre COMMIT y ack</option>
@@ -150,30 +193,166 @@
             </span>
           </label>
         </form>
-        <form id="f-nats" class="form sub-form">
+        <div class="form sub-form">
           <div class="title-help">
-            <h3>Reiniciar NATS en operación</h3>
-            <span class="help" tabindex="0" aria-label="Ayuda sobre Reiniciar NATS" data-tip="nats-server se detiene y vuelve tras la caída; JetStream recupera el stream y el durable desde el disco. Mientras tanto, el productor no recibe PubAck.">?</span>
+            <h3>Reinicio de NATS</h3>
+            <span class="help right" tabindex="0" aria-label="Ayuda sobre Reinicio de NATS" data-tip="Duración de la caída cuando reinicias NATS (kill o term) desde el componente nats. JetStream recupera el stream y el durable desde el disco.">?</span>
           </div>
-          <div class="row2">
-            <label>Modo
-              <select id="n-modo">
-                <option value="kill">kill: muere de golpe</option>
-                <option value="term">term: apagado ordenado</option>
-              </select>
-            </label>
-            <label>Caída (s) <input type="number" id="n-caida" min="0" max="60" value="5" required></label>
-          </div>
-          <div class="buttons">
-            <button type="submit" class="secondary" id="b-nats">Reiniciar NATS</button>
-          </div>
-        </form>
+          <label>Caída (s) <input type="number" id="n-caida" min="0" max="60" value="5" required></label>
+        </div>
         <p class="msg" id="x-msg" role="status"></p>
       </section>
-    </aside>
+    </section>
+
+    <!-- Visualización interactiva de componentes (contenedores) -->
+    <section class="panel components-panel" aria-label="Componentes e infraestructura">
+      <div class="panel-head">
+        <div class="title-help">
+          <h2>Componentes y arquitectura <small>5 contenedores en compose.yaml</small></h2>
+          <span class="help" tabindex="0" aria-label="Ayuda sobre Componentes" data-tip="Visualización en vivo de cada contenedor del stack, su función, límite de memoria RAM y controles rápidos para operar cada pieza de forma independiente.">?</span>
+        </div>
+        <div class="comp-meta">
+          <span class="badge" id="comp-modo-pill">Inicio manual del consumidor</span>
+        </div>
+      </div>
+
+      <div class="pipeline" id="comp-pipeline">
+        <!-- Web -->
+        <article class="comp-card" data-comp="web" id="card-web">
+          <div class="comp-head">
+            <div class="comp-title">
+              <span class="comp-dot ok" id="cd-web"></span>
+              <strong>web</strong>
+            </div>
+            <span class="badge ok" id="cs-web">en línea</span>
+          </div>
+          <dl class="comp-kv">
+            <div><dt>Contenedor</dt><dd><code>bench-nats-web-1</code></dd></div>
+            <div><dt>Tipo</dt><dd>Proxy / Frontend (<code>nginx:alpine</code>)</dd></div>
+            <div><dt>Qué hace</dt><dd>Sirve la interfaz web (<code>:8080</code>) y enruta <code>/api/*</code> con DNS dinámico.</dd></div>
+            <div><dt>Límite RAM</dt><dd><b>16 MiB</b></dd></div>
+          </dl>
+          <div class="comp-actions">
+            <a class="btn-mini secondary" href="http://127.0.0.1:3000" target="_blank" rel="noopener">Grafana &#8599;</a>
+            <button type="button" class="btn-mini secondary" data-action="reload-data">Refrescar</button>
+          </div>
+        </article>
+
+        <div class="pipe-arrow" id="arr-web-prod" aria-hidden="true"><span>&rarr;</span><small>HTTP</small></div>
+
+        <!-- Producer -->
+        <article class="comp-card" data-comp="producer" id="card-producer">
+          <div class="comp-head">
+            <div class="comp-title">
+              <span class="comp-dot" id="cd-producer"></span>
+              <strong>producer</strong>
+            </div>
+            <span class="badge" id="cs-producer">–</span>
+          </div>
+          <dl class="comp-kv">
+            <div><dt>Contenedor</dt><dd><code>bench-nats-producer-1</code></dd></div>
+            <div><dt>Tipo</dt><dd>Productor (<code>Go 1.24 / scratch</code>)</dd></div>
+            <div><dt>Qué hace</dt><dd>Publica eventos JSON con <code>Nats-Msg-Id</code> (máx. 4 MiB/s) y lee la cola (<code>:8091</code>).</dd></div>
+            <div><dt>Límite RAM</dt><dd><b>32 MiB</b> <small>(GOMEMLIMIT 24)</small></dd></div>
+          </dl>
+          <div class="comp-actions">
+            <button type="button" class="btn-mini" data-action="start-producer" id="ca-start-prod">Iniciar productor</button>
+            <button type="button" class="btn-mini secondary" data-action="stop-producer" id="ca-stop-prod">Detener</button>
+          </div>
+        </article>
+
+        <div class="pipe-arrow" id="arr-prod-nats" aria-hidden="true"><span>&rarr;</span><small id="arr-pub-rate">0/s</small></div>
+
+        <!-- NATS -->
+        <article class="comp-card" data-comp="nats" id="card-nats">
+          <div class="comp-head">
+            <div class="comp-title">
+              <span class="comp-dot" id="cd-nats"></span>
+              <strong>nats</strong>
+            </div>
+            <span class="badge" id="cs-nats">–</span>
+          </div>
+          <dl class="comp-kv">
+            <div><dt>Contenedor</dt><dd><code>bench-nats-nats-1</code></dd></div>
+            <div><dt>Tipo</dt><dd>Broker JetStream (<code>nats + natsvisor</code>)</dd></div>
+            <div><dt>Qué hace</dt><dd>Persiste <code>EVENTS</code> en disco (256 MiB), deduplica (2 min) y gestiona <code>pg-writer</code> y DLQ.</dd></div>
+            <div><dt>Límite RAM</dt><dd><b>64 MiB</b> <small>(GOMEMLIMIT 44)</small></dd></div>
+          </dl>
+          <div class="comp-actions">
+            <button type="button" class="btn-mini secondary" data-action="restart-nats-kill">Reiniciar (kill)</button>
+            <button type="button" class="btn-mini secondary" data-action="restart-nats-term">Term</button>
+            <button type="button" class="btn-mini danger-soft" data-action="purge-nats">Purgar cola</button>
+          </div>
+        </article>
+
+        <div class="pipe-arrow" id="arr-nats-cons" aria-hidden="true"><span>&rarr;</span><small id="arr-cons-state">pull</small></div>
+
+        <!-- Consumer -->
+        <article class="comp-card" data-comp="consumer" id="card-consumer">
+          <div class="comp-head">
+            <div class="comp-title">
+              <span class="comp-dot" id="cd-consumer"></span>
+              <strong>consumer</strong>
+            </div>
+            <span class="badge" id="cs-consumer">–</span>
+          </div>
+          <dl class="comp-kv">
+            <div><dt>Contenedor</dt><dd><code>bench-nats-consumer-1</code></dd></div>
+            <div><dt>Tipo</dt><dd>Consumidor (<code>Python 3.12 + nats-py</code>)</dd></div>
+            <div><dt>Qué hace</dt><dd>Consume pull <code>pg-writer</code>, inserta lotes en PG y hace <code>ack</code> tras <code>COMMIT</code> (<code>:8090</code>).</dd></div>
+            <div><dt>Límite RAM</dt><dd><b>80 MiB</b></dd></div>
+          </dl>
+          <div class="comp-actions">
+            <button type="button" class="btn-mini" data-action="toggle-consumer" id="ca-toggle-cons">Detener consumidor</button>
+            <button type="button" class="btn-mini secondary" data-action="fault-crash">Crash ×1</button>
+            <button type="button" class="btn-mini secondary" data-action="fault-zombi">Zombi 15s</button>
+            <button type="button" class="btn-mini ok-soft" data-action="clear-faults" id="ca-clear-faults" hidden>Quitar fallas</button>
+          </div>
+        </article>
+
+        <div class="pipe-arrow" id="arr-cons-pg" aria-hidden="true"><span>&rarr;</span><small id="arr-pg-state">TCP</small></div>
+
+        <!-- Postgres -->
+        <article class="comp-card" data-comp="postgres" id="card-postgres">
+          <div class="comp-head">
+            <div class="comp-title">
+              <span class="comp-dot" id="cd-postgres"></span>
+              <strong>postgres</strong>
+            </div>
+            <span class="badge" id="cs-postgres">–</span>
+          </div>
+          <dl class="comp-kv">
+            <div><dt>Contenedor</dt><dd><code>bench-nats-postgres-1</code></dd></div>
+            <div><dt>Tipo</dt><dd>Base de datos (<code>postgres:17-alpine</code>)</dd></div>
+            <div><dt>Qué hace</dt><dd>Guarda eventos idempotentes en <code>events</code> y descartados en <code>events_rechazados</code>.</dd></div>
+            <div><dt>Límite RAM</dt><dd><b>128 MiB</b> <small>(shared_buffers 24M)</small></dd></div>
+          </dl>
+          <div class="comp-actions">
+            <button type="button" class="btn-mini warn-soft" data-action="toggle-red-bd" id="ca-red-bd">Cortar conexión BD</button>
+            <button type="button" class="btn-mini secondary" data-action="fault-db-error">Error BD ×5</button>
+            <button type="button" class="btn-mini danger" data-action="clear-db">Borrar BD</button>
+          </div>
+        </article>
+      </div>
+    </section>
 
     <!-- Resultados -->
     <main class="results">
+      <!-- Banner de modo snapshot -->
+      <div class="snapshot-banner" id="snapshot-banner" hidden>
+        <div>
+          <strong>Modo Snapshot:</strong>
+          <span id="snapshot-banner-text">Revisando prueba guardada.</span>
+        </div>
+        <button type="button" id="b-volver-vivo">Volver a vista en vivo</button>
+      </div>
+
+      <!-- Aviso cuando productor publicó en modo separado y consumidor sigue pausado -->
+      <div class="sep-callout" id="sep-callout" hidden>
+        <span id="sep-callout-text">El productor publicó eventos con el consumidor en pausa (modo separado). Activa el consumidor manualmente para procesarlos.</span>
+        <button type="button" class="resume" id="b-activar-cons-banner">Iniciar consumidor ahora</button>
+      </div>
+
       <section class="kpis" aria-label="Indicadores">
         <div class="kpi primary">
           <span class="kpi-label">Mensajes en la cola</span>
@@ -196,37 +375,63 @@
           <span class="kpi-label">Latencia E2E p95</span>
           <span class="kpi-value" id="kpi-e2e">–</span>
         </div>
+        <div class="kpi">
+          <span class="kpi-label">Peso cola / tablas PG</span>
+          <span class="kpi-value kpi-sm" id="kpi-peso">–</span>
+          <span class="kpi-foot" id="kpi-peso-foot">EVENTS · BD poc</span>
+        </div>
       </section>
       <p class="note" id="cola-nota"></p>
+
+      <!-- Guía del significado de barras horizontales y marcas en gráficos -->
+      <div class="charts-guide" role="note" aria-label="Significado de barras y líneas en los gráficos">
+        <span class="guide-item">
+          <i class="sw s1"></i><i class="sw s2"></i><i class="sw s3"></i>
+          <strong>Barras horizontales de color:</strong> identifican cada serie en la leyenda (pasa el cursor por cada etiqueta o por <code>?</code> para ver qué mide).
+        </span>
+        <span class="guide-item">
+          <span class="guide-marker" aria-hidden="true">&#9662;</span>
+          <strong>Líneas verticales punteadas:</strong> eventos del Registro (<span class="c-acc">acción</span>, <span class="c-ok">ok</span>, <span class="c-warn">alerta/falla</span>, <span class="c-bad">error/caída</span>).
+        </span>
+      </div>
 
       <section class="charts">
         <div class="panel">
           <div class="panel-head">
-            <h2>Cola <small>últimos 3 min</small></h2>
+            <div class="title-help">
+              <h2>Cola <small>últimos 3 min</small></h2>
+              <span class="help" tabindex="0" aria-label="Ayuda sobre gráfico Cola" data-tip="Evolución de mensajes acumulados en JetStream para pg-writer.&#10;• Barra azul (pendientes): mensajes esperando ser leídos.&#10;• Barra ámbar (sin ack): entregados al consumidor pero aún sin confirmar.">?</span>
+            </div>
             <div class="legend">
-              <span><i class="sw s1"></i>pendientes</span>
-              <span><i class="sw s2"></i>sin ack</span>
+              <span class="leg-item" title="Mensajes almacenados en JetStream que aún no han sido entregados al consumidor"><i class="sw s1"></i>pendientes</span>
+              <span class="leg-item" title="Mensajes entregados al consumidor que todavía no reciben ack"><i class="sw s2"></i>sin ack</span>
             </div>
           </div>
           <div class="chart"><canvas id="ch-cola"></canvas><div class="tip" hidden></div></div>
         </div>
         <div class="panel">
           <div class="panel-head">
-            <h2>Tasa <small>msg/s</small></h2>
+            <div class="title-help">
+              <h2>Tasa <small>msg/s</small></h2>
+              <span class="help" tabindex="0" aria-label="Ayuda sobre gráfico Tasa" data-tip="Velocidad de flujo por segundo en cada etapa del pipeline.&#10;• Barra azul (publicados): eventos escritos en NATS/s.&#10;• Barra verde (confirmados): mensajes confirmados (ack) en JetStream/s.&#10;• Barra ámbar (insertados): filas nuevas insertadas en PostgreSQL/s.">?</span>
+            </div>
             <div class="legend">
-              <span><i class="sw s1"></i>publicados</span>
-              <span><i class="sw s3"></i>confirmados</span>
-              <span><i class="sw s2"></i>insertados</span>
+              <span class="leg-item" title="Ritmo de mensajes publicados por el productor en el stream EVENTS (msg/s)"><i class="sw s1"></i>publicados</span>
+              <span class="leg-item" title="Ritmo de mensajes confirmados (ack) en el durable pg-writer (msg/s)"><i class="sw s3"></i>confirmados</span>
+              <span class="leg-item" title="Ritmo de filas nuevas insertadas en la tabla events de PostgreSQL (msg/s)"><i class="sw s2"></i>insertados</span>
             </div>
           </div>
           <div class="chart"><canvas id="ch-ritmo"></canvas><div class="tip" hidden></div></div>
         </div>
         <div class="panel">
           <div class="panel-head">
-            <h2>Latencia E2E <small>últimos 5 s</small></h2>
+            <div class="title-help">
+              <h2>Latencia E2E <small>últimos 5 s</small></h2>
+              <span class="help right" tabindex="0" aria-label="Ayuda sobre gráfico Latencia E2E" data-tip="Latencia extremo a extremo en los últimos 5 s (desde enviado_ns hasta el COMMIT en PostgreSQL).&#10;• Barra azul (p50): mediana (50 % de los mensajes por debajo).&#10;• Barra ámbar (p95): percentil 95 (95 % por debajo; refleja picos o espera en cola).">?</span>
+            </div>
             <div class="legend">
-              <span><i class="sw s1"></i>p50</span>
-              <span><i class="sw s2"></i>p95</span>
+              <span class="leg-item" title="Mediana (p50) de latencia extremo a extremo en los últimos 5 segundos"><i class="sw s1"></i>p50</span>
+              <span class="leg-item" title="Percentil 95 (p95) de latencia extremo a extremo en los últimos 5 segundos"><i class="sw s2"></i>p95</span>
             </div>
           </div>
           <div class="chart"><canvas id="ch-lat"></canvas><div class="tip" hidden></div></div>
@@ -238,9 +443,9 @@
               <span class="help" tabindex="0" aria-label="Ayuda sobre Reentregas y duplicados" data-tip="Tasa de mensajes reentregados por JetStream, duplicados absorbidos por PostgreSQL y cantidad actual de mensajes reentregados pendientes de ack.">?</span>
             </div>
             <div class="legend">
-              <span><i class="sw s2"></i>reentregas/s</span>
-              <span><i class="sw s1"></i>dup. PG/s</span>
-              <span><i class="sw s5"></i>sin ack</span>
+              <span class="leg-item" title="Mensajes reentregados por JetStream por segundo (num_delivered > 1)"><i class="sw s2"></i>reentregas/s</span>
+              <span class="leg-item" title="Duplicados absorbidos por PostgreSQL vía ON CONFLICT DO NOTHING por segundo"><i class="sw s1"></i>dup. PG/s</span>
+              <span class="leg-item" title="Cantidad actual en cola de mensajes reentregados sin ack"><i class="sw s5"></i>sin ack</span>
             </div>
           </div>
           <div class="chart"><canvas id="ch-reentregas"></canvas><div class="tip" hidden></div></div>
@@ -252,10 +457,10 @@
               <span class="help" tabindex="0" aria-label="Ayuda sobre Errores y rechazos" data-tip="Errores de procesamiento, mensajes devueltos con nak, descartados con term y avisos de mensajes que agotaron max_deliver.">?</span>
             </div>
             <div class="legend">
-              <span><i class="sw s4"></i>errores/s</span>
-              <span><i class="sw s2"></i>nak/s</span>
-              <span><i class="sw s5"></i>term/s</span>
-              <span><i class="sw s1"></i>max_deliver/s</span>
+              <span class="leg-item" title="Errores de escritura o comunicación detectados por el consumidor por segundo"><i class="sw s4"></i>errores/s</span>
+              <span class="leg-item" title="Mensajes devueltos a la cola con nak para reintento por segundo"><i class="sw s2"></i>nak/s</span>
+              <span class="leg-item" title="Mensajes inválidos descartados permanentemente con term por segundo"><i class="sw s5"></i>term/s</span>
+              <span class="leg-item" title="Mensajes que agotaron max_deliver y pasaron al DLQ por segundo"><i class="sw s1"></i>max_deliver/s</span>
             </div>
           </div>
           <div class="chart"><canvas id="ch-errores"></canvas><div class="tip" hidden></div></div>
@@ -267,8 +472,8 @@
               <span class="help right" tabindex="0" aria-label="Ayuda sobre COMMITs a PostgreSQL" data-tip="Con COMMIT por lote, cada transacción guarda hasta 'lote' mensajes: la diferencia entre ack/s y COMMITs de lote/s es el ahorro de transacciones.">?</span>
             </div>
             <div class="legend">
-              <span><i class="sw s3"></i>ack/s</span>
-              <span><i class="sw s1"></i>COMMITs lote/s</span>
+              <span class="leg-item" title="Mensajes confirmados con ack por segundo tras el COMMIT"><i class="sw s3"></i>ack/s</span>
+              <span class="leg-item" title="Transacciones COMMIT de lote ejecutadas en PostgreSQL por segundo"><i class="sw s1"></i>COMMITs lote/s</span>
             </div>
           </div>
           <div class="chart"><canvas id="ch-commits"></canvas><div class="tip" hidden></div></div>
@@ -277,7 +482,10 @@
 
       <section class="details">
         <div class="panel">
-          <h2>Última prueba</h2>
+          <div class="panel-head">
+            <h2 id="h-ultima-prueba">Última prueba</h2>
+            <span class="badge" id="r-snap-badge" hidden>snapshot</span>
+          </div>
           <p class="empty" id="p-vacio">Todavía no se lanzó ninguna prueba desde esta página.</p>
           <dl class="kv" id="p-resumen" hidden>
             <div class="span2"><dt>Verificación en PostgreSQL</dt><dd><span class="badge" id="r-verif">–</span></dd></div>
@@ -291,13 +499,27 @@
             <div><dt>Tasa real</dt><dd id="r-tasa"></dd></div>
             <div><dt>Tamaño medio del evento</dt><dd id="r-tam"></dd></div>
             <div><dt>Volumen publicado</dt><dd id="r-vol"></dd></div>
-            <div class="span2"><dt>PubAck p50 / p95 / p99 / máx.</dt><dd id="r-lat"></dd></div>
-            <div class="span2"><dt>E2E p50 / p95 / p99 (medida en PostgreSQL)</dt><dd id="r-e2e">–</dd></div>
+            <div class="span2">
+              <dt>
+                <span class="title-help">PubAck p50 / p95 / p99 / máx.
+                  <span class="help" tabindex="0" aria-label="Ayuda sobre latencia PubAck" data-tip="Tiempo que tarda NATS JetStream en confirmar al productor que el mensaje quedó persistido en disco (PubAck), medido en milisegundos.">?</span>
+                </span>
+              </dt>
+              <dd id="r-lat"></dd>
+            </div>
+            <div class="span2">
+              <dt>
+                <span class="title-help">E2E p50 / p95 / p99 (medida en PostgreSQL)
+                  <span class="help" tabindex="0" aria-label="Ayuda sobre latencia E2E medida en PostgreSQL" data-tip="Tiempo total extremo a extremo desde que el productor creó cada evento (enviado_ns) hasta que PostgreSQL ejecutó el INSERT (clock_timestamp()), calculado en la BD con percentile_disc sobre todas las filas de esta prueba.&#10;• p50 (mediana): el 50 % tardó esto o menos.&#10;• p95: el 95 % tardó esto o menos (cola habitual).&#10;• p99: el 99 % tardó esto o menos (picos o reentregas).&#10;Si el consumo estuvo pausado o limitado, incluye el tiempo esperado en la cola.">?</span>
+                </span>
+              </dt>
+              <dd id="r-e2e">–</dd>
+            </div>
           </dl>
         </div>
 
         <div class="panel">
-          <h2>Consumidor <small id="m-inst"></small></h2>
+          <h2>Consumidor</h2>
           <dl class="kv">
             <div><dt>Insertados desde el arranque</dt><dd id="m-ins">–</dd></div>
             <div><dt>Duplicados absorbidos</dt><dd id="m-dup">–</dd></div>
@@ -306,19 +528,69 @@
             <div><dt>COMMITs de lote</dt><dd id="m-commits">–</dd></div>
             <div><dt>Rechazados / agotados</dt><dd id="m-rej">–</dd></div>
             <div><dt>Bucle de consumo</dt><dd id="m-bucle">–</dd></div>
-            <div class="span2"><dt>Latencia E2E p50 / p95 / p99 (últimos 1000)</dt><dd id="m-lat">–</dd></div>
+            <div class="span2">
+              <dt>
+                <span class="title-help">Latencia E2E p50 / p95 / p99 (últimos 1000)
+                  <span class="help" tabindex="0" aria-label="Ayuda sobre latencia E2E del consumidor" data-tip="Ventana móvil en memoria del consumidor con las últimas 1000 inserciones nuevas: diferencia entre el reloj del consumidor tras el COMMIT y enviado_ns.">?</span>
+                </span>
+              </dt>
+              <dd id="m-lat">–</dd>
+            </div>
           </dl>
         </div>
 
         <div class="panel queue-detail">
-          <h2>Cola en JetStream</h2>
+          <h2>Cola en JetStream y almacenamiento</h2>
           <dl class="kv">
             <div><dt>Pendientes</dt><dd id="cola-pend">–</dd></div>
             <div><dt>Sin ack</dt><dd id="cola-ack">–</dd></div>
             <div><dt>Confirmados</dt><dd id="cola-conf">–</dd></div>
             <div><dt>Reentregados</dt><dd id="cola-redel">–</dd></div>
             <div><dt>Última seq</dt><dd id="cola-seq">–</dd></div>
+            <div><dt>Mensajes en stream</dt><dd id="cola-stream-msgs">–</dd></div>
+            <div class="span2 storage-block">
+              <dt>Peso stream <code>EVENTS</code> (disco NATS)</dt>
+              <dd id="sz-stream">–</dd>
+              <div class="mini-bar"><div id="sz-stream-bar"></div></div>
+            </div>
+            <div><dt>Peso stream <code>EVENTS_DLQ</code></dt><dd id="sz-dlq">–</dd></div>
+            <div><dt>Base de datos <code>poc</code></dt><dd id="sz-db">–</dd></div>
+            <div><dt>Tabla <code>events</code> (datos + índ.)</dt><dd id="sz-events">–</dd></div>
+            <div><dt>Tabla <code>events_rechazados</code></dt><dd id="sz-rech">–</dd></div>
           </dl>
+        </div>
+      </section>
+
+      <!-- Historial de pruebas con snapshots -->
+      <section class="panel history-panel" aria-label="Historial de pruebas con snapshots">
+        <div class="panel-head">
+          <div class="title-help">
+            <h2>Historial de pruebas <small>snapshots de gráficos y métricas</small></h2>
+            <span class="help" tabindex="0" aria-label="Ayuda sobre Historial de pruebas" data-tip="Cada prueba finalizada guarda automáticamente un snapshot con sus métricas, verificación en PostgreSQL y la serie temporal de los 6 gráficos. Haz clic en «Ver» para inspeccionar esa prueba sin perder los datos en vivo.">?</span>
+          </div>
+          <div class="hist-actions">
+            <button type="button" class="btn-mini secondary" id="b-save-snap">Guardar snapshot actual</button>
+            <button type="button" class="linklike" id="b-clear-hist">limpiar historial</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Hora</th>
+                <th>Prueba</th>
+                <th>Estado</th>
+                <th>Verificación PG</th>
+                <th class="num">Tasa real</th>
+                <th class="num">E2E p95</th>
+                <th class="num">Muestras</th>
+                <th>Acciones</th>
+              </tr>
+            </thead>
+            <tbody id="t-historial">
+              <tr><td colspan="8" class="empty">Aún no hay snapshots guardados. Lanza una prueba o guarda un snapshot manual.</td></tr>
+            </tbody>
+          </table>
         </div>
       </section>
 
@@ -326,17 +598,54 @@
         <div class="panel rows">
           <div class="panel-head">
             <div class="tabs" role="tablist">
-              <button type="button" role="tab" class="tab" id="tab-filas" aria-selected="true" aria-controls="v-filas">Últimas filas en PostgreSQL</button>
+              <button type="button" role="tab" class="tab" id="tab-traza" aria-selected="true" aria-controls="v-traza">Trazabilidad (10 últimos)</button>
+              <button type="button" role="tab" class="tab" id="tab-cola-ev" aria-selected="false" aria-controls="v-cola-ev">Eventos en cola (10 últimos)</button>
+              <button type="button" role="tab" class="tab" id="tab-filas" aria-selected="false" aria-controls="v-filas">Últimas filas en PG</button>
               <button type="button" role="tab" class="tab" id="tab-rech" aria-selected="false" aria-controls="v-rech">Rechazados <span class="count" id="rech-total">0</span></button>
             </div>
-            <span class="help right" id="rech-help" tabindex="0" aria-label="Ayuda sobre Rechazados" data-tip="Mensajes que no se guardarán nunca: inválidos (term) o que agotaron max_deliver. Pasa el ratón por una fila para ver el mensaje original." hidden>?</span>
+            <span class="help right" id="tab-help" tabindex="0" aria-label="Ayuda sobre la pestaña activa" data-tip="Cruza los últimos 10 mensajes publicados en NATS (EVENTS) con su estado real en PostgreSQL (events o events_rechazados) y muestra su latencia extremo a extremo.">?</span>
           </div>
-          <div class="table-wrap" id="v-filas" role="tabpanel" aria-labelledby="tab-filas">
+
+          <div class="table-wrap" id="v-traza" role="tabpanel" aria-labelledby="tab-traza">
+            <table>
+              <thead>
+                <tr>
+                  <th>seq</th>
+                  <th>msg-id</th>
+                  <th>subject</th>
+                  <th>Cola (NATS)</th>
+                  <th>Base de datos (PG)</th>
+                  <th class="num">E2E</th>
+                  <th>Trazabilidad</th>
+                </tr>
+              </thead>
+              <tbody id="t-traza"><tr><td colspan="7" class="empty">sin eventos en la cola</td></tr></tbody>
+            </table>
+          </div>
+
+          <div class="table-wrap" id="v-cola-ev" role="tabpanel" aria-labelledby="tab-cola-ev" hidden>
+            <table>
+              <thead>
+                <tr>
+                  <th>seq</th>
+                  <th>msg-id</th>
+                  <th>subject</th>
+                  <th>time</th>
+                  <th>ack</th>
+                  <th class="num">bytes</th>
+                </tr>
+              </thead>
+              <tbody id="t-cola-ev"><tr><td colspan="6" class="empty">sin eventos en la cola</td></tr></tbody>
+            </table>
+          </div>
+
+          <div class="table-wrap" id="v-filas" role="tabpanel" aria-labelledby="tab-filas" hidden>
             <table>
               <thead><tr><th>seq</th><th>tipo</th><th>cliente</th><th class="num">monto</th><th class="num">bytes</th><th>insertado en</th></tr></thead>
               <tbody id="t-filas"><tr><td colspan="6" class="empty">sin datos</td></tr></tbody>
             </table>
           </div>
+
           <div class="table-wrap" id="v-rech" role="tabpanel" aria-labelledby="tab-rech" hidden>
             <table>
               <thead><tr><th>seq</th><th>origen</th><th>motivo</th><th class="num">entregas</th><th>rechazado en</th></tr></thead>

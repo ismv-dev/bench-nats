@@ -212,9 +212,9 @@ class ObservabilityOverlay(unittest.TestCase):
             self.assertIn(name, self.svcs, f"falta el servicio {name}")
             self.assertIsNotNone(mem_limit(self.svcs[name]), f"{name} sin mem_limit")
 
-    def test_observability_overlay_is_240_mib(self):
+    def test_observability_overlay_is_368_mib(self):
         total = sum(mem_limit(self.svcs[n]) for n in OBS_SERVICES)
-        self.assertEqual(total, 240 * 1024**2)
+        self.assertEqual(total, 368 * 1024**2)
 
     def test_grafana_disables_unused_plugins(self):
         # Sin esto Grafana 13 no cabe en 128 MiB (un proceso por plugin backend).
