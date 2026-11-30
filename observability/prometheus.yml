@@ -1,0 +1,19 @@
+# Prometheus de la PoC: raspa cada 5 s el productor, el consumidor y los exportadores.
+global:
+  scrape_interval: 5s
+  scrape_timeout: 4s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: producer
+    static_configs:
+      - targets: ["producer:8091"]
+  - job_name: consumer
+    static_configs:
+      - targets: ["consumer:8090"]
+  - job_name: nats
+    static_configs:
+      - targets: ["nats-exporter:7777"]
+  - job_name: postgres
+    static_configs:
+      - targets: ["postgres-exporter:9187"]

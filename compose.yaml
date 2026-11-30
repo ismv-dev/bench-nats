@@ -1,0 +1,156 @@
+# PoC NATS JetStream: productor Go -> NATS -> consumidor Python -> PostgreSQL.
+# Presupuesto: 128 + 64 + 80 + 32 + 16 = 320 MiB (335,5 MB) < 400 MB.
+# Uso: podman-compose up -d --build   ->   http://127.0.0.1:8080
+#
+# Observabilidad opcional (Prometheus + Grafana, 240 MiB más):
+#   podman-compose -f compose.yaml -f compose.observability.yaml up -d --build
+# Dos consumidores sobre el mismo durable (368 MiB = 385,9 MB):
+#   podman-compose -f compose.yaml -f compose.escala.yaml up -d --build
+#
+# Arranque ordenado con healthchecks: postgres sano -> consumer; productor y
+# consumidor sanos -> web. Los healthchecks de podman usan temporizadores de
+# systemd (Fedora los tiene; en WSL hace falta systemd=true en /etc/wsl.conf).
+
+services:
+  postgres:
+    image: docker.io/library/postgres:17-alpine
+    command:
+      - postgres
+      - -c
+      - shared_buffers=24MB
+      - -c
+      - max_connections=10
+      - -c
+      - work_mem=1MB
+      - -c
+      - statement_timeout=5000
+    environment:
+      POSTGRES_USER: poc
+      POSTGRES_PASSWORD: poc
+      POSTGRES_DB: poc
+    volumes:
+      - pg-data:/var/lib/postgresql/data:Z
+      - ./infra/init.sql:/docker-entrypoint-initdb.d/init.sql:ro,Z
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U poc -d poc"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 128m
+    memswap_limit: 128m
+    restart: unless-stopped
+
+  # Imagen oficial de NATS más natsvisor (PID 1), que reinicia nats-server en
+  # operación para la falla "reinicio de NATS" (API interna en :8223, sin publicar).
+  nats:
+    build:
+      context: ./natsvisor
+      dockerfile: Containerfile
+    image: localhost/nats-poc-nats:latest
+    command: ["/nats-server", "-c", "/etc/nats/nats.conf"]
+    environment:
+      # nats-server; natsvisor se limita solo a 8 MiB dentro del mismo cgroup.
+      GOMEMLIMIT: 44MiB
+    volumes:
+      - ./infra/nats.conf:/etc/nats/nats.conf:ro,Z
+      - nats-data:/data:Z
+    mem_limit: 64m
+    memswap_limit: 64m
+    restart: unless-stopped
+
+  producer:
+    build:
+      context: ./producer
+      dockerfile: Containerfile
+    image: localhost/nats-poc-producer:latest
+    environment:
+      NATS_URL: nats://nats:4222
+      LISTEN: ":8091"
+      GOMEMLIMIT: 24MiB
+      # Tope de bytes/s publicados: con 64 MiB, NATS sostiene ~4 MiB/s y muere
+      # por OOM desde 8 MiB/s. Subirlo solo si se sube el mem_limit de nats.
+      CAUDAL_MAX_MIB: "4"
+      # Supervisor de nats-server (falla "reinicio de NATS").
+      NATS_CONTROL_URL: http://nats:8223
+    ports:
+      - "127.0.0.1:8091:8091"
+    depends_on:
+      - nats
+    # Imagen scratch: el propio binario hace el GET /healthz (503 sin NATS).
+    healthcheck:
+      test: ["CMD", "/producer", "-healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 60s
+    mem_limit: 32m
+    memswap_limit: 32m
+    restart: on-failure
+
+  consumer:
+    build:
+      context: ./consumer
+      dockerfile: Containerfile
+    image: localhost/nats-poc-consumer:latest
+    environment:
+      NATS_URL: nats://nats:4222
+      PG_DSN: postgresql://poc:poc@postgres:5432/poc
+      # ack_wait y max_deliver se usan solo al crear el durable pg-writer; después
+      # mandan los de JetStream, que la página cambia (Consumo -> Durable).
+      ACK_WAIT_S: "10"
+      MAX_DELIVER: "10"
+      NAK_DELAY_S: "2"
+      BATCH: "10"
+      COMMIT_LOTE: "1"
+      # Sin latido del bucle de consumo por más de 20 s: /healthz da 503 (zombi).
+      ESTANCADO_S: "20"
+      LISTEN: 0.0.0.0:8090
+      MALLOC_ARENA_MAX: "2"
+    ports:
+      - "127.0.0.1:8090:8090"
+    depends_on:
+      nats:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+    # Script de solo socket (python -I -S): poca memoria y arranque rápido.
+    healthcheck:
+      test: ["CMD", "python", "-I", "-S", "/srv/app/healthcheck.py"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 60s
+    mem_limit: 80m
+    memswap_limit: 80m
+    # on-failure: se reinicia tras la falla inyectada "crash" (exit 137),
+    # pero no tras un `podman stop` de las pruebas de caída.
+    restart: on-failure
+
+  web:
+    image: docker.io/library/nginx:alpine
+    # Toma el DNS de /etc/resolv.conf (aardvark-dns en podman), lo sustituye en
+    # la plantilla y arranca nginx. Con `resolver ... valid=2s` el proxy sigue
+    # funcionando si el consumidor se detiene y vuelve con otra IP.
+    command:
+      - /bin/sh
+      - -c
+      - >-
+        NS=$$(awk '/^nameserver/ { ns = $$2; if (ns ~ /:/) ns = "[" ns "]"; print ns; exit }' /etc/resolv.conf);
+        sed "s/__NS__/$${NS:-127.0.0.11}/" /etc/nginx/poc/nginx.tpl > /etc/nginx/nginx.conf &&
+        exec nginx -g 'daemon off;'
+    volumes:
+      - ./web:/etc/nginx/poc:ro,Z
+    ports:
+      - "127.0.0.1:8080:80"
+    depends_on:
+      producer:
+        condition: service_healthy
+      consumer:
+        condition: service_healthy
+    mem_limit: 16m
+    memswap_limit: 16m
+    restart: unless-stopped
+
+volumes:
+  pg-data:
+  nats-data:

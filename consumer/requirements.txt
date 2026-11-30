@@ -1,0 +1,4 @@
+# Versiones probadas con Python 3.12 (rango acotado para que una mayor no rompa la PoC).
+nats-py>=2.7,<3
+psycopg[binary]>=3.1,<4
+aiohttp>=3.9,<4

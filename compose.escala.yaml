@@ -1,0 +1,48 @@
+# Dos consumidores sobre el mismo durable pg-writer: JetStream reparte los
+# mensajes entre ambos (pull) y, si uno cae, el otro sigue; lo que el caído
+# tenía sin ack se reentrega al vencer ack_wait (10 s).
+#
+# Presupuesto: cada consumidor baja de 80 a 64 MiB (usa ~38 MB) para que el
+# total siga bajo 400 MB: 128 + 64 + 64 + 64 + 32 + 16 = 368 MiB = 385,9 MB.
+#
+# Uso: podman-compose -f compose.yaml -f compose.escala.yaml up -d --build
+#   consumer   -> http://127.0.0.1:8090 (la página web controla este)
+#   consumer-2 -> http://127.0.0.1:8092 (controles por su propia API)
+
+services:
+  consumer:
+    mem_limit: 64m
+    memswap_limit: 64m
+
+  consumer-2:
+    build:
+      context: ./consumer
+      dockerfile: Containerfile
+    image: localhost/nats-poc-consumer:latest
+    environment:
+      NATS_URL: nats://nats:4222
+      PG_DSN: postgresql://poc:poc@postgres:5432/poc
+      ACK_WAIT_S: "10"
+      MAX_DELIVER: "10"
+      NAK_DELAY_S: "2"
+      BATCH: "10"
+      COMMIT_LOTE: "1"
+      ESTANCADO_S: "20"
+      LISTEN: 0.0.0.0:8090
+      MALLOC_ARENA_MAX: "2"
+    ports:
+      - "127.0.0.1:8092:8090"
+    depends_on:
+      nats:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-I", "-S", "/srv/app/healthcheck.py"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 60s
+    mem_limit: 64m
+    memswap_limit: 64m
+    restart: on-failure

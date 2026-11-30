@@ -1,0 +1,38 @@
+# --- Python (consumidor, pruebas y benchmark)
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# --- Go (productor): binarios compilados fuera del contenedor
+/producer/producer
+/producer/bin/
+*.test
+*.out
+
+# --- Resultados del benchmark (se generan con python3 bench/run.py).
+# Para guardar uno de referencia: git add -f bench/resultados/<archivo>.md
+/bench/resultados/
+
+# --- Secretos y configuración local
+.env
+.env.*
+!.env.example
+.claude/settings.local.json
+
+# --- Editores y sistema operativo (el proyecto vive en OneDrive/Windows)
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+*.lnk
+
+# --- Varios
+*.log
+/tmp/

@@ -1,0 +1,87 @@
+# Observabilidad opcional: Prometheus + Grafana + exportadores de NATS y PostgreSQL.
+# Presupuesto propio: 64 + 128 + 24 + 24 = 240 MiB (con el base: 560 MiB = 587 MB).
+# Grafana es el más justo. Prueba del 2026-11-25 (Grafana 13.3.2): con todos los
+# plugins backend activos murió por OOM al cargar el dashboard; con
+# GF_PLUGINS_DISABLE_PLUGINS aguantó 420 consultas en 128 MiB, con ~10 MB de margen.
+# Si se reinicia (podman inspect --format '{{.State.OOMKilled}}'), subir a
+# mem_limit/memswap_limit 192m y GOMEMLIMIT 160MiB (overlay: 304 MiB).
+# Uso: podman-compose -f compose.yaml -f compose.observability.yaml up -d --build
+#   Grafana:    http://127.0.0.1:3000 (anónimo de solo lectura; admin / poc)
+#   Prometheus: http://127.0.0.1:9090
+
+services:
+  prometheus:
+    image: docker.io/prom/prometheus:latest
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=6h
+      - --web.enable-lifecycle
+    environment:
+      GOMEMLIMIT: 48MiB
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro,Z
+      - prom-data:/prometheus:Z
+    ports:
+      - "127.0.0.1:9090:9090"
+    depends_on:
+      - nats-exporter
+      - postgres-exporter
+    mem_limit: 64m
+    memswap_limit: 64m
+    restart: unless-stopped
+
+  grafana:
+    image: docker.io/grafana/grafana:latest
+    environment:
+      GOMEMLIMIT: 100MiB
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: poc
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/poc-nats.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      # Grafana arranca un proceso por cada plugin backend incluido (20-40 MB cada
+      # uno). La PoC solo usa Prometheus: se desactivan los demás.
+      GF_PLUGINS_DISABLE_PLUGINS: cloudwatch,elasticsearch,grafana-azure-monitor-datasource,grafana-postgresql-datasource,grafana-pyroscope-datasource,grafana-testdata-datasource,graphite,influxdb,jaeger,loki,mssql,mysql,opentsdb,stackdriver,tempo,zipkin
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro,Z
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro,Z
+      - grafana-data:/var/lib/grafana:Z
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - prometheus
+    mem_limit: 128m
+    memswap_limit: 128m
+    restart: unless-stopped
+
+  nats-exporter:
+    image: docker.io/natsio/prometheus-nats-exporter:latest
+    command: ["-varz", "-jsz=all", "-port", "7777", "http://nats:8222"]
+    environment:
+      GOMEMLIMIT: 16MiB
+    depends_on:
+      - nats
+    mem_limit: 24m
+    memswap_limit: 24m
+    restart: unless-stopped
+
+  postgres-exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:latest
+    environment:
+      DATA_SOURCE_NAME: postgresql://poc:poc@postgres:5432/poc?sslmode=disable
+      GOMEMLIMIT: 16MiB
+    depends_on:
+      - postgres
+    mem_limit: 24m
+    memswap_limit: 24m
+    restart: unless-stopped
+
+volumes:
+  prom-data:
+  grafana-data:
