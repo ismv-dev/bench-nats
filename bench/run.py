@@ -47,7 +47,7 @@ from pathlib import Path
 
 WEB = os.environ.get("POC_WEB", "http://127.0.0.1:8080")
 ROOT = Path(__file__).resolve().parent
-BUDGET_MB = 400
+BUDGET_MB = 1074
 
 COMPLETO = {
     "eventos": 20_000,

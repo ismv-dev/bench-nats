@@ -247,13 +247,13 @@ function updateComponents() {
   const prodOk = seen.productor !== false;
   if (!prodOk) {
     setCardState("producer", "bad", "caído");
-  } else if (currentTest && lastSummary) {
+  } else if (currentTest) {
     setCardState("producer", "active", "publicando");
   } else {
     setCardState("producer", "ok", "en espera");
   }
   $("ca-start-prod").disabled = !!currentTest || !prodOk;
-  $("ca-stop-prod").disabled = !currentTest;
+  $("ca-stop-prod").disabled = !prodOk;
 
   // NATS
   const natsUp = lastNatsData ? (lastNatsData.pid > 0 && !lastNatsData.reiniciando) : prodOk;
@@ -1853,6 +1853,7 @@ async function lanzar(body) {
   tracked.add(lastTest);
   save(localStorage, "poc-ultima-prueba", lastTest);
   lastSummary = null;
+  updateComponents();
   lastVerifData = { text: "en tránsito", shortText: "en tránsito", kind: "", e2eText: "–", raw: null };
   verif = { id: null, done: false, bad: 0 };
   setBadge("r-verif", "en tránsito", "");
@@ -1907,7 +1908,7 @@ $("f-prueba").addEventListener("submit", (ev) => {
 
 const STREAM_MAX_BYTES = 256 * 1024 * 1024;
 const EVENTO_MINIMO = 190;
-const CAUDAL_MAX = 4 * 1024 * 1024;
+const CAUDAL_MAX = 16 * 1024 * 1024;
 
 let tamanoExactoBytes = null;
 
@@ -1978,7 +1979,7 @@ function updateCarga() {
   const total = Number.isNaN(eventos) ? 0 : eventos * tam;
   cap.className = "hint" + (total > STREAM_MAX_BYTES ? " warn" : "");
   const tope = Math.floor(CAUDAL_MAX / tam);
-  const topeTxt = tope < 10000 ? ` Con el tope de caudal (4 MiB/s), hasta ${num(tope)} ev/s.` : "";
+  const topeTxt = tope < 10000 ? ` Con el tope de caudal (16 MiB/s), hasta ${num(tope)} ev/s.` : "";
   cap.textContent = `~${bytesText(tam)} por evento, ${bytesText(total)} en total.${topeTxt} ` +
     (total > STREAM_MAX_BYTES
       ? "Supera los 256 MiB del stream: si el consumo se atrasa, JetStream descarta los mensajes más viejos."
@@ -2016,8 +2017,14 @@ $("p-tamano-unidad").addEventListener("change", () => {
 
 async function detenerPrueba() {
   const r = await api("POST", "/api/prueba/detener", undefined, 10000);
-  if (!r.ok) setMsg("p-msg", errorText(r), "bad");
-  else if (currentTest) logEvent("prueba detenida a mano", "warn");
+  if (!r.ok) {
+    setMsg("p-msg", errorText(r), "bad");
+  } else {
+    setMsg("p-msg", "Productor detenido.", "ok");
+    logEvent(currentTest ? "prueba detenida a mano" : "detención del productor solicitada", "warn");
+    currentTest = null;
+    updateComponents();
+  }
   pollPrueba();
 }
 
@@ -2133,6 +2140,31 @@ function fillPrueba(p) {
   updateRafagas();
 }
 
+function resetProductor() {
+  $("p-simultaneo").checked = false;
+  $("p-eventos").value = "500";
+  $("p-tasa").value = "100";
+  $("p-dup").value = "0";
+  $("p-sinack").value = "0";
+  $("p-sinid").checked = false;
+  $("p-raf-ev").value = "0";
+  $("p-raf-cada").value = "0";
+  $("p-rafagas").open = false;
+  $("p-tamano-unidad").value = "1";
+  $("p-tamano").value = "0";
+  $("p-datos").value = "";
+  $("p-carga").open = false;
+  tamanoExactoBytes = null;
+  tamanoMultPrev = 1;
+  syncTamanoUnidad();
+  updateCarga();
+  updateRafagas();
+  syncExecMode();
+  setMsg("p-msg", "");
+  saveForms();
+  return true;
+}
+
 function maxDeliverActual() {
   return lastQueue && lastQueue.consumer_existe ? lastQueue.max_deliver : 10;
 }
@@ -2204,8 +2236,8 @@ const ESCENARIOS = [
     pasos: [() => consumo(normal), colaVacia, () => lanzarPaso(prueba(400, 40)), esperar(3000), () => reiniciarNats("kill", 5)] },
   { n: "11", nombre: "Zombi", desc: "El bucle de consumo se cuelga 30 s con un lote tomado y se lanzan 200 eventos a 20/s: la API responde, la cola crece y a los 20 s /healthz da 503. Al volver, todo se guarda (los reentregados se absorben como duplicados).",
     pasos: [() => consumo(normal), colaVacia, () => fallas("zombi", 0, 30), () => lanzarPaso(prueba(200, 20))] },
-  { n: "↺", nombre: "Restablecer", desc: "Reanuda el consumo sin límite y quita las fallas.", reset: true,
-    pasos: [() => consumo(normal), () => fallas("ninguno", 0)] },
+  { n: "↺", nombre: "Restablecer", desc: "Reanuda el consumo sin límite, quita las fallas y limpia las configuraciones del productor.", reset: true,
+    pasos: [resetProductor, () => consumo(normal), () => fallas("ninguno", 0)] },
 ];
 
 let scenarioBusy = false;

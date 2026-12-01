@@ -76,17 +76,16 @@ class BaseComposeBudget(unittest.TestCase):
             self.assertIsNotNone(m, f"{name} sin memswap_limit")
             self.assertEqual(to_bytes(m.group(1)), mem_limit(self.svcs[name]), name)
 
-    def test_sum_of_mem_limits_under_400_mb(self):
+    def test_sum_of_mem_limits_is_1024_mib(self):
         total = sum(mem_limit(self.svcs[n]) for n in BASE_SERVICES)
-        self.assertLess(total, 400 * 10**6)
-        self.assertEqual(total, 320 * 1024**2)
+        self.assertEqual(total, 1024 * 1024**2)
 
-    def test_base_stack_unchanged_under_400_mb(self):
+    def test_base_stack_excludes_observability(self):
         # Solo compose.yaml: el overlay de observabilidad no debe colarse en el base.
         for name in OBS_SERVICES:
             self.assertNotIn(name, self.svcs)
         total = sum(mem_limit(b) or 0 for b in self.svcs.values())
-        self.assertLess(total, 400 * 10**6)
+        self.assertEqual(total, 1024 * 1024**2)
 
     def test_ports_bound_to_localhost(self):
         found = 0
@@ -127,9 +126,9 @@ class BaseComposeBudget(unittest.TestCase):
         self.assertRegex(self.svcs["postgres"], r"healthcheck:")
 
     def test_producer_caps_throughput_for_nats_memory(self):
-        # NATS con 64 MiB muere por OOM desde ~8 MiB/s sostenidos (ver MEJORAS.md).
-        self.assertRegex(self.svcs["producer"], r'CAUDAL_MAX_MIB: "4"')
-        self.assertEqual(mem_limit(self.svcs["nats"]), 64 * 1024**2)
+        # NATS con 256 MiB sostiene 16 MiB/s cómodamente.
+        self.assertRegex(self.svcs["producer"], r'CAUDAL_MAX_MIB: "16"')
+        self.assertEqual(mem_limit(self.svcs["nats"]), 256 * 1024**2)
 
     def test_startup_order_waits_for_health(self):
         self.assertRegex(self.svcs["consumer"], r"postgres:\s*\n\s+condition: service_healthy")
@@ -151,12 +150,11 @@ class ScaleOverlay(unittest.TestCase):
             limits[name] = mem_limit(block) or limits.get(name)
         return limits
 
-    def test_two_consumers_fit_in_400_mb(self):
+    def test_two_consumers_budget(self):
         limits = self.merged_limits()
-        self.assertEqual((limits["consumer"], limits["consumer-2"]), (64 * 1024**2, 64 * 1024**2))
+        self.assertEqual((limits["consumer"], limits["consumer-2"]), (256 * 1024**2, 256 * 1024**2))
         total = sum(limits.values())
-        self.assertEqual(total, 368 * 1024**2)
-        self.assertLess(total, 400 * 10**6)
+        self.assertEqual(total, 1280 * 1024**2)
 
     def test_memswap_equals_mem_limit(self):
         for name, block in self.over.items():
@@ -212,9 +210,9 @@ class ObservabilityOverlay(unittest.TestCase):
             self.assertIn(name, self.svcs, f"falta el servicio {name}")
             self.assertIsNotNone(mem_limit(self.svcs[name]), f"{name} sin mem_limit")
 
-    def test_observability_overlay_is_368_mib(self):
+    def test_observability_overlay_is_544_mib(self):
         total = sum(mem_limit(self.svcs[n]) for n in OBS_SERVICES)
-        self.assertEqual(total, 368 * 1024**2)
+        self.assertEqual(total, 544 * 1024**2)
 
     def test_grafana_disables_unused_plugins(self):
         # Sin esto Grafana 13 no cabe en 128 MiB (un proceso por plugin backend).

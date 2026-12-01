@@ -1,10 +1,5 @@
 # Observabilidad opcional: Prometheus + Grafana + exportadores de NATS y PostgreSQL.
-# Presupuesto propio: 64 + 128 + 24 + 24 = 240 MiB (con el base: 560 MiB = 587 MB).
-# Grafana es el más justo. Prueba del 2026-11-25 (Grafana 13.3.2): con todos los
-# plugins backend activos murió por OOM al cargar el dashboard; con
-# GF_PLUGINS_DISABLE_PLUGINS aguantó 420 consultas en 128 MiB, con ~10 MB de margen.
-# Si se reinicia (podman inspect --format '{{.State.OOMKilled}}'), subir a
-# mem_limit/memswap_limit 192m y GOMEMLIMIT 160MiB (overlay: 304 MiB).
+# Presupuesto propio: 192 + 256 + 48 + 48 = 544 MiB (con el base: 1568 MiB).
 # Uso: podman-compose -f compose.yaml -f compose.observability.yaml up -d --build
 #   Grafana:    http://127.0.0.1:3000 (anónimo de solo lectura; admin / poc)
 #   Prometheus: http://127.0.0.1:9090
@@ -15,10 +10,10 @@ services:
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
-      - --storage.tsdb.retention.time=6h
+      - --storage.tsdb.retention.time=12h
       - --web.enable-lifecycle
     environment:
-      GOMEMLIMIT: 48MiB
+      GOMEMLIMIT: 144MiB
     volumes:
       - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro,Z
       - prom-data:/prometheus:Z
@@ -27,8 +22,8 @@ services:
     depends_on:
       - nats-exporter
       - postgres-exporter
-    mem_limit: 64m
-    memswap_limit: 64m
+    mem_limit: 192m
+    memswap_limit: 192m
     restart: unless-stopped
 
   grafana:
@@ -64,22 +59,22 @@ services:
     image: docker.io/natsio/prometheus-nats-exporter:latest
     command: ["-varz", "-jsz=all", "-port", "7777", "http://nats:8222"]
     environment:
-      GOMEMLIMIT: 16MiB
+      GOMEMLIMIT: 32MiB
     depends_on:
       - nats
-    mem_limit: 24m
-    memswap_limit: 24m
+    mem_limit: 48m
+    memswap_limit: 48m
     restart: unless-stopped
 
   postgres-exporter:
     image: quay.io/prometheuscommunity/postgres-exporter:latest
     environment:
       DATA_SOURCE_NAME: postgresql://poc:poc@postgres:5432/poc?sslmode=disable
-      GOMEMLIMIT: 16MiB
+      GOMEMLIMIT: 32MiB
     depends_on:
       - postgres
-    mem_limit: 24m
-    memswap_limit: 24m
+    mem_limit: 48m
+    memswap_limit: 48m
     restart: unless-stopped
 
 volumes:

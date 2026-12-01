@@ -113,7 +113,7 @@
             </div>
           </details>
           <details class="carga" id="p-carga">
-            <summary><span class="title-help">Carga personalizada <span class="help" tabindex="0" aria-label="Ayuda sobre Carga personalizada" data-tip="Los datos viajan en cada evento (campo datos) y se guardan como jsonb. El tamaño se completa con un relleno aleatorio. Máx. 16 KiB por evento y 8 KiB de datos. El productor limita el caudal a 4 MiB/s (CAUDAL_MAX_MIB): más tumba a NATS con 64 MiB.">?</span></span> <span class="badge" id="p-carga-resumen">mínima</span></summary>
+            <summary><span class="title-help">Carga personalizada <span class="help" tabindex="0" aria-label="Ayuda sobre Carga personalizada" data-tip="Los datos viajan en cada evento (campo datos) y se guardan como jsonb. El tamaño se completa con un relleno aleatorio. Máx. 16 KiB por evento y 8 KiB de datos. El productor limita el caudal a 16 MiB/s (CAUDAL_MAX_MIB).">?</span></span> <span class="badge" id="p-carga-resumen">mínima</span></summary>
             <div class="form">
               <label>Tamaño del evento (0 = mínimo)
                 <span style="display:flex;gap:.4em">
@@ -230,7 +230,7 @@
             <div><dt>Contenedor</dt><dd><code>bench-nats-web-1</code></dd></div>
             <div><dt>Tipo</dt><dd>Proxy / Frontend (<code>nginx:alpine</code>)</dd></div>
             <div><dt>Qué hace</dt><dd>Sirve la interfaz web (<code>:8080</code>) y enruta <code>/api/*</code> con DNS dinámico.</dd></div>
-            <div><dt>Límite RAM</dt><dd><b>16 MiB</b></dd></div>
+            <div><dt>Límite RAM</dt><dd><b>32 MiB</b></dd></div>
           </dl>
           <div class="comp-actions">
             <a class="btn-mini secondary" href="http://127.0.0.1:3000" target="_blank" rel="noopener">Grafana &#8599;</a>
@@ -252,8 +252,8 @@
           <dl class="comp-kv">
             <div><dt>Contenedor</dt><dd><code>bench-nats-producer-1</code></dd></div>
             <div><dt>Tipo</dt><dd>Productor (<code>Go 1.24 / scratch</code>)</dd></div>
-            <div><dt>Qué hace</dt><dd>Publica eventos JSON con <code>Nats-Msg-Id</code> (máx. 4 MiB/s) y lee la cola (<code>:8091</code>).</dd></div>
-            <div><dt>Límite RAM</dt><dd><b>32 MiB</b> <small>(GOMEMLIMIT 24)</small></dd></div>
+            <div><dt>Qué hace</dt><dd>Publica eventos JSON con <code>Nats-Msg-Id</code> (máx. 16 MiB/s) y lee la cola (<code>:8091</code>).</dd></div>
+            <div><dt>Límite RAM</dt><dd><b>96 MiB</b> <small>(GOMEMLIMIT 72)</small></dd></div>
           </dl>
           <div class="comp-actions">
             <button type="button" class="btn-mini" data-action="start-producer" id="ca-start-prod">Iniciar productor</button>
@@ -276,7 +276,7 @@
             <div><dt>Contenedor</dt><dd><code>bench-nats-nats-1</code></dd></div>
             <div><dt>Tipo</dt><dd>Broker JetStream (<code>nats + natsvisor</code>)</dd></div>
             <div><dt>Qué hace</dt><dd>Persiste <code>EVENTS</code> en disco (256 MiB), deduplica (2 min) y gestiona <code>pg-writer</code> y DLQ.</dd></div>
-            <div><dt>Límite RAM</dt><dd><b>64 MiB</b> <small>(GOMEMLIMIT 44)</small></dd></div>
+            <div><dt>Límite RAM</dt><dd><b>256 MiB</b> <small>(GOMEMLIMIT 200)</small></dd></div>
           </dl>
           <div class="comp-actions">
             <button type="button" class="btn-mini secondary" data-action="restart-nats-kill">Reiniciar (kill)</button>
@@ -300,7 +300,7 @@
             <div><dt>Contenedor</dt><dd><code>bench-nats-consumer-1</code></dd></div>
             <div><dt>Tipo</dt><dd>Consumidor (<code>Python 3.12 + nats-py</code>)</dd></div>
             <div><dt>Qué hace</dt><dd>Consume pull <code>pg-writer</code>, inserta lotes en PG y hace <code>ack</code> tras <code>COMMIT</code> (<code>:8090</code>).</dd></div>
-            <div><dt>Límite RAM</dt><dd><b>80 MiB</b></dd></div>
+            <div><dt>Límite RAM</dt><dd><b>256 MiB</b></dd></div>
           </dl>
           <div class="comp-actions">
             <button type="button" class="btn-mini" data-action="toggle-consumer" id="ca-toggle-cons">Detener consumidor</button>
@@ -325,7 +325,7 @@
             <div><dt>Contenedor</dt><dd><code>bench-nats-postgres-1</code></dd></div>
             <div><dt>Tipo</dt><dd>Base de datos (<code>postgres:17-alpine</code>)</dd></div>
             <div><dt>Qué hace</dt><dd>Guarda eventos idempotentes en <code>events</code> y descartados en <code>events_rechazados</code>.</dd></div>
-            <div><dt>Límite RAM</dt><dd><b>128 MiB</b> <small>(shared_buffers 24M)</small></dd></div>
+            <div><dt>Límite RAM</dt><dd><b>384 MiB</b> <small>(shared_buffers 96M)</small></dd></div>
           </dl>
           <div class="comp-actions">
             <button type="button" class="btn-mini warn-soft" data-action="toggle-red-bd" id="ca-red-bd">Cortar conexión BD</button>

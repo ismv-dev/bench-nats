@@ -1,10 +1,10 @@
 # PoC NATS JetStream: productor Go -> NATS -> consumidor Python -> PostgreSQL.
-# Presupuesto: 128 + 64 + 80 + 32 + 16 = 320 MiB (335,5 MB) < 400 MB.
+# Presupuesto: 384 + 256 + 256 + 96 + 32 = 1024 MiB (1 GiB).
 # Uso: podman-compose up -d --build   ->   http://127.0.0.1:8080
 #
-# Observabilidad opcional (Prometheus + Grafana, 240 MiB más):
+# Observabilidad opcional (Prometheus + Grafana, 544 MiB más):
 #   podman-compose -f compose.yaml -f compose.observability.yaml up -d --build
-# Dos consumidores sobre el mismo durable (368 MiB = 385,9 MB):
+# Dos consumidores sobre el mismo durable (1280 MiB = 1,25 GiB):
 #   podman-compose -f compose.yaml -f compose.escala.yaml up -d --build
 #
 # Arranque ordenado con healthchecks: postgres sano -> consumer; productor y
@@ -17,11 +17,11 @@ services:
     command:
       - postgres
       - -c
-      - shared_buffers=24MB
+      - shared_buffers=96MB
       - -c
-      - max_connections=10
+      - max_connections=30
       - -c
-      - work_mem=1MB
+      - work_mem=4MB
       - -c
       - statement_timeout=5000
     environment:
@@ -36,8 +36,8 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
-    mem_limit: 128m
-    memswap_limit: 128m
+    mem_limit: 384m
+    memswap_limit: 384m
     restart: unless-stopped
 
   # Imagen oficial de NATS más natsvisor (PID 1), que reinicia nats-server en
@@ -50,12 +50,12 @@ services:
     command: ["/nats-server", "-c", "/etc/nats/nats.conf"]
     environment:
       # nats-server; natsvisor se limita solo a 8 MiB dentro del mismo cgroup.
-      GOMEMLIMIT: 44MiB
+      GOMEMLIMIT: 200MiB
     volumes:
       - ./infra/nats.conf:/etc/nats/nats.conf:ro,Z
       - nats-data:/data:Z
-    mem_limit: 64m
-    memswap_limit: 64m
+    mem_limit: 256m
+    memswap_limit: 256m
     restart: unless-stopped
 
   producer:
@@ -66,10 +66,9 @@ services:
     environment:
       NATS_URL: nats://nats:4222
       LISTEN: ":8091"
-      GOMEMLIMIT: 24MiB
-      # Tope de bytes/s publicados: con 64 MiB, NATS sostiene ~4 MiB/s y muere
-      # por OOM desde 8 MiB/s. Subirlo solo si se sube el mem_limit de nats.
-      CAUDAL_MAX_MIB: "4"
+      GOMEMLIMIT: 72MiB
+      # Tope de bytes/s publicados: con 256 MiB en NATS sostiene 16 MiB/s cómodamente.
+      CAUDAL_MAX_MIB: "16"
       # Supervisor de nats-server (falla "reinicio de NATS").
       NATS_CONTROL_URL: http://nats:8223
     ports:
@@ -83,8 +82,8 @@ services:
       timeout: 3s
       retries: 3
       start_period: 60s
-    mem_limit: 32m
-    memswap_limit: 32m
+    mem_limit: 96m
+    memswap_limit: 96m
     restart: on-failure
 
   consumer:
@@ -120,8 +119,8 @@ services:
       timeout: 3s
       retries: 3
       start_period: 60s
-    mem_limit: 80m
-    memswap_limit: 80m
+    mem_limit: 256m
+    memswap_limit: 256m
     # on-failure: se reinicia tras la falla inyectada "crash" (exit 137),
     # pero no tras un `podman stop` de las pruebas de caída.
     restart: on-failure
@@ -147,8 +146,8 @@ services:
         condition: service_healthy
       consumer:
         condition: service_healthy
-    mem_limit: 16m
-    memswap_limit: 16m
+    mem_limit: 32m
+    memswap_limit: 32m
     restart: unless-stopped
 
 volumes:

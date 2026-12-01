@@ -2,8 +2,7 @@
 # mensajes entre ambos (pull) y, si uno cae, el otro sigue; lo que el caído
 # tenía sin ack se reentrega al vencer ack_wait (10 s).
 #
-# Presupuesto: cada consumidor baja de 80 a 64 MiB (usa ~38 MB) para que el
-# total siga bajo 400 MB: 128 + 64 + 64 + 64 + 32 + 16 = 368 MiB = 385,9 MB.
+# Presupuesto: 384 + 256 + 256 + 256 + 96 + 32 = 1280 MiB (1,25 GiB).
 #
 # Uso: podman-compose -f compose.yaml -f compose.escala.yaml up -d --build
 #   consumer   -> http://127.0.0.1:8090 (la página web controla este)
@@ -11,8 +10,8 @@
 
 services:
   consumer:
-    mem_limit: 64m
-    memswap_limit: 64m
+    mem_limit: 256m
+    memswap_limit: 256m
 
   consumer-2:
     build:
@@ -43,6 +42,6 @@ services:
       timeout: 3s
       retries: 3
       start_period: 60s
-    mem_limit: 64m
-    memswap_limit: 64m
+    mem_limit: 256m
+    memswap_limit: 256m
     restart: on-failure
